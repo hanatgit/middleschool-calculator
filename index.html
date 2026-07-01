@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>React Calculator</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #2b2b3d;
+      font-family: "Courier New", Courier, monospace;
+    }
+    .calculator {
+      width: 340px;
+      background: #5b6ee1;
+      border: 4px solid #1a1a1a;
+      border-radius: 6px;
+      padding: 18px;
+      box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.4);
+    }
+    .display {
+      background: #cbe86b;
+      color: #1a1a1a;
+      font-size: 2.5rem;
+      font-weight: 700;
+      text-align: right;
+      padding: 18px 14px;
+      border: 4px solid #1a1a1a;
+      border-radius: 4px;
+      margin-bottom: 16px;
+      min-height: 80px;
+      word-break: break-all;
+      overflow: hidden;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 9px;
+    }
+    button {
+      border: 3px solid #1a1a1a;
+      border-radius: 4px;
+      padding: 16px 0;
+      font-size: 1.3rem;
+      font-weight: 700;
+      cursor: pointer;
+      background: #f4f4f4;
+      color: #1a1a1a;
+      box-shadow: 3px 3px 0 #1a1a1a;
+      transition: transform 0.05s, box-shadow 0.05s;
+    }
+    button:active {
+      transform: translate(3px, 3px);
+      box-shadow: 0 0 0 #1a1a1a;
+    }
+    .op { background: #ffcc00; color: #1a1a1a; }
+    .fn { background: #ff5555; color: #fff; }
+    .equals { background: #55dd55; color: #1a1a1a; }
+    .zero { grid-column: span 2; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // --- Retro sound effects (Web Audio, no files needed) ---
+    let audioCtx;
+    function beep(freq, dur = 0.08, type = "square") {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (e) {}
+    }
+    const fanfare = () =>
+      [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.14, "square"), i * 80));
+
+    // --- Confetti burst ---
+    function launchConfetti() {
+      const colors = ["#ffcc00", "#ff5555", "#55dd55", "#5b6ee1", "#cbe86b", "#ff8fd0"];
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:9999";
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      document.body.appendChild(canvas);
+      const ctx = canvas.getContext("2d");
+      const pieces = Array.from({ length: 140 }, () => ({
+        x: canvas.width / 2,
+        y: canvas.height / 2.5,
+        vx: (Math.random() - 0.5) * 16,
+        vy: Math.random() * -15 - 4,
+        size: Math.random() * 8 + 5,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 0.35,
+      }));
+      let frame = 0;
+      (function tick() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        pieces.forEach((p) => {
+          p.vy += 0.4;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vrot;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+          ctx.restore();
+        });
+        if (++frame < 130) requestAnimationFrame(tick);
+        else canvas.remove();
+      })();
+    }
+
+    function Calculator() {
+      const [display, setDisplay] = useState("0");
+      const [prev, setPrev] = useState(null);
+      const [op, setOp] = useState(null);
+      const [waiting, setWaiting] = useState(false);
+
+      const inputDigit = (d) => {
+        beep(380 + Number(d) * 35, 0.06);
+        if (waiting) {
+          setDisplay(d);
+          setWaiting(false);
+        } else {
+          setDisplay(display === "0" ? d : display + d);
+        }
+      };
+
+      const inputDot = () => {
+        beep(520, 0.05);
+        if (waiting) {
+          setDisplay("0.");
+          setWaiting(false);
+        } else if (!display.includes(".")) {
+          setDisplay(display + ".");
+        }
+      };
+
+      const backspace = () => {
+        beep(260, 0.05, "triangle");
+        if (waiting) return;
+        setDisplay(display.length > 1 ? display.slice(0, -1) : "0");
+      };
+
+      const clear = () => {
+        beep(300, 0.06, "sawtooth");
+        setTimeout(() => beep(200, 0.08, "sawtooth"), 70);
+        setDisplay("0");
+        setPrev(null);
+        setOp(null);
+        setWaiting(false);
+      };
+
+      const compute = (a, b, operator) => {
+        switch (operator) {
+          case "+": return a + b;
+          case "-": return a - b;
+          case "×": return a * b;
+          case "÷": return b === 0 ? NaN : a / b;
+          default: return b;
+        }
+      };
+
+      const chooseOp = (nextOp) => {
+        beep(660, 0.07, "sawtooth");
+        const current = parseFloat(display);
+        if (prev !== null && op && !waiting) {
+          const result = compute(prev, current, op);
+          setDisplay(String(result));
+          setPrev(result);
+        } else {
+          setPrev(current);
+        }
+        setOp(nextOp);
+        setWaiting(true);
+      };
+
+      const equals = () => {
+        if (op === null || prev === null) return;
+        const current = parseFloat(display);
+        const result = compute(prev, current, op);
+        setDisplay(String(result));
+        setPrev(null);
+        setOp(null);
+        setWaiting(true);
+        if (!isNaN(result)) {
+          fanfare();
+          launchConfetti();
+        } else {
+          beep(120, 0.3, "sawtooth");
+        }
+      };
+
+      const toggleSign = () => {
+        beep(700, 0.05);
+        setDisplay(String(parseFloat(display) * -1));
+      };
+      const percent = () => {
+        beep(700, 0.05);
+        setDisplay(String(parseFloat(display) / 100));
+      };
+
+      // --- Keyboard support (ref keeps handlers fresh, no stale closures) ---
+      const handlers = useRef({});
+      handlers.current = { inputDigit, inputDot, backspace, clear, chooseOp, equals, percent };
+      useEffect(() => {
+        const onKey = (e) => {
+          const h = handlers.current;
+          if (e.key >= "0" && e.key <= "9") h.inputDigit(e.key);
+          else if (e.key === ".") h.inputDot();
+          else if (e.key === "+" || e.key === "-") h.chooseOp(e.key);
+          else if (e.key === "*") h.chooseOp("×");
+          else if (e.key === "/") { e.preventDefault(); h.chooseOp("÷"); }
+          else if (e.key === "Enter" || e.key === "=") { e.preventDefault(); h.equals(); }
+          else if (e.key === "Backspace") h.backspace();
+          else if (e.key === "Escape" || e.key.toLowerCase() === "c") h.clear();
+          else if (e.key === "%") h.percent();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+      }, []);
+
+      return (
+        <div className="calculator">
+          <div className="display">{display}</div>
+          <div className="grid">
+            <button className="fn" onClick={clear}>AC</button>
+            <button className="fn" onClick={toggleSign}>+/-</button>
+            <button className="fn" onClick={percent}>%</button>
+            <button className="op" onClick={() => chooseOp("÷")}>÷</button>
+
+            <button onClick={() => inputDigit("7")}>7</button>
+            <button onClick={() => inputDigit("8")}>8</button>
+            <button onClick={() => inputDigit("9")}>9</button>
+            <button className="op" onClick={() => chooseOp("×")}>×</button>
+
+            <button onClick={() => inputDigit("4")}>4</button>
+            <button onClick={() => inputDigit("5")}>5</button>
+            <button onClick={() => inputDigit("6")}>6</button>
+            <button className="op" onClick={() => chooseOp("-")}>-</button>
+
+            <button onClick={() => inputDigit("1")}>1</button>
+            <button onClick={() => inputDigit("2")}>2</button>
+            <button onClick={() => inputDigit("3")}>3</button>
+            <button className="op" onClick={() => chooseOp("+")}>+</button>
+
+            <button className="zero" onClick={() => inputDigit("0")}>0</button>
+            <button onClick={inputDot}>.</button>
+            <button className="equals" onClick={equals}>=</button>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<Calculator />);
+  </script>
+</body>
+</html>
